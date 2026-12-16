@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "SDL3 Vulkan 清屏与恢复测试"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "验证应用返回前台后能否恢复 Vulkan 清屏。"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Vulkan 验证"
+    }
+  ]
+}

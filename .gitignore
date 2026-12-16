@@ -33,3 +33,20 @@ __pycache__/
 # the hub server built in place (server/README.md)
 server/mhgurecomp-hubserver
 server/mhgurecomp-hubserver.exe
+
+# HarmonyOS probe build, signing, and local cache artifacts
+/harmonyos/probe/.cache/
+/harmonyos/probe/.hvigor/
+/harmonyos/probe/.cxx/
+/harmonyos/probe/build/
+/harmonyos/probe/entry/.cxx/
+/harmonyos/probe/entry/build/
+/harmonyos/probe/oh_modules/
+/harmonyos/probe/entry/oh_modules/
+/harmonyos/probe/build-profile.json5
+/harmonyos/probe/.sign/
+*.hap
+*.p12
+*.cer
+*.p7b
+*.keystore
