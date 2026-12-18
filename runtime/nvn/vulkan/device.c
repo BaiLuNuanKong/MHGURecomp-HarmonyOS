@@ -55,7 +55,8 @@ static bool colorspace_ext;
 static PFN_vkSetHdrMetadataEXT set_hdr_metadata;
 
 static pthread_mutex_t g_vk_mutex = PTHREAD_MUTEX_INITIALIZER;
-static volatile bool g_vk_owner;  // who holds it: exit() may run inside a submission, from the guest's own code
+static pthread_t g_vk_owner;      // who holds it: exit() may run inside a submission, from the guest's own code
+static volatile bool g_vk_owner_valid;
 static volatile bool exiting;     // exit() has begun: the driver's own teardown may be one step away
 static pthread_t vk_exit_thread;  // the thread running exit(): it may still enter here (the atexit handler drains)
 
@@ -63,14 +64,20 @@ bool vk_exiting(void) { return exiting; }
 
 void vk_lock(void) {
     pthread_mutex_lock(&g_vk_mutex);
-    if (exiting && pthread_self() != vk_exit_thread) {  // a late guest thread: park it away from the driver
+    if (exiting && !pthread_equal(pthread_self(), vk_exit_thread)) {  // a late guest thread: park it away from the driver
         pthread_mutex_unlock(&g_vk_mutex);
         for (;;) sleep(3600);  // (not pause(): mingw-w64 has no pause, sleep is in both unistd.h)
     }
-    if (g_vk_owner != pthread_self()) g_vk_owner = pthread_self();  // (re-entry by the holder: leave it recorded)
+    if (!g_vk_owner_valid || !pthread_equal(g_vk_owner, pthread_self())) {  // (re-entry by the holder: leave it recorded)
+        g_vk_owner = pthread_self();
+        g_vk_owner_valid = true;
+    }
 }
 
-void vk_unlock(void) { pthread_mutex_unlock(&g_vk_mutex); }
+void vk_unlock(void) {
+    g_vk_owner_valid = false;
+    pthread_mutex_unlock(&g_vk_mutex);
+}
 
 // ================================================================== instance / device
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
@@ -653,7 +660,7 @@ static void hdr_send_metadata(bool force) {
 // Android takes the app's window away when it leaves the screen (minimised, a file picker over it) and makes a new one
 // when it comes back. A surface dies with its window: everything on it says VK_ERROR_SURFACE_LOST_KHR from then on, so
 // frame_begin makes a new surface (surface_ready). The window can also go while a swapchain is being made: not fatal.
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
 static bool surface_lost;
 #define SURFACE_CHECK(x) do { VkResult sr_ = (x); \
         if (sr_ == VK_ERROR_SURFACE_LOST_KHR || sr_ == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) { surface_lost = true; return; } \
@@ -703,7 +710,7 @@ static void create_swapchain(void) {
     VkSurfaceFormatKHR fmts[64];
     if (nf > 64) nf = 64;
     vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.phys, g_vk.surface, &nf, fmts);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     if (!nf) { surface_lost = true; return; }
 #endif
     // scanout shows the bytes the game wrote: a UNORM swapchain (sRGB game images are read through UNORM views)
@@ -737,7 +744,7 @@ static void create_swapchain(void) {
     // heart: in landscape currentTransform is a quarter turn, which would show the upright image squashed).
     VkSurfaceTransformFlagBitsKHR xf = caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
                                            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     // (the image then has the window's shape: some drivers give currentExtent in the screen's own portrait shape)
     if (xf == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR && (w > h) != (ext.width > ext.height))
         ext = (VkExtent2D){ext.height, ext.width};
@@ -920,6 +927,52 @@ static bool surface_ready(void) {
     create_swapchain();
     return !surface_lost;
 }
+#elif defined(__OHOS__)
+void ui_ohos_request_window_recreate(void);
+
+static void surface_destroy_ohos(void) {
+    if (!g_vk.dev) return;
+    vk_wait_seq(vk_pending_seq() - 1);
+    vkDeviceWaitIdle(g_vk.dev);
+    for (uint32_t i = 0; i < g_vk.sc_count; i++) {
+        vkDestroyFramebuffer(g_vk.dev, sc_fb[i], NULL);
+        vkDestroyFramebuffer(g_vk.dev, hdr_fb[i], NULL);
+        sc_fb[i] = hdr_fb[i] = VK_NULL_HANDLE;
+        vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
+        g_vk.sc_views[i] = VK_NULL_HANDLE;
+    }
+    g_vk.sc_count = 0;
+    for (int i = 0; i < SC_MAX; i++) {
+        if (done_sem[i]) vkDestroySemaphore(g_vk.dev, done_sem[i], NULL);
+        done_sem[i] = VK_NULL_HANDLE;
+    }
+    if (g_vk.swapchain) vkDestroySwapchainKHR(g_vk.dev, g_vk.swapchain, NULL);
+    g_vk.swapchain = VK_NULL_HANDLE;
+    if (g_vk.surface) SDL_Vulkan_DestroySurface(g_vk.inst, g_vk.surface, NULL);
+    g_vk.surface = VK_NULL_HANDLE;
+}
+
+void vk_ohos_surface_lost(void) {
+    vk_lock();
+    surface_destroy_ohos();
+    surface_lost = true;
+    vk_unlock();
+}
+
+static bool surface_ready_ohos(void) {
+    if (g_vk.surface && !surface_lost) return true;
+    SDL_Window *win = ui_window();
+    if (!win) return false;
+    if (g_vk.surface) surface_destroy_ohos();
+    surface_lost = false;
+    if (!make_surface(NULL)) {
+        LOG("[vk] no new surface yet: %s\n", SDL_GetError());
+        g_vk.surface = VK_NULL_HANDLE;
+        return false;
+    }
+    create_swapchain();
+    return !surface_lost;
+}
 #endif
 
 typedef struct { uint32_t image; VkSemaphore acquired; bool ok, direct; } Frame;  // (direct: HDR, no composition image)
@@ -954,11 +1007,15 @@ static void step_end(void) {
 // (cur_frame.direct says whether it is: not once HDR turned off here).
 static bool frame_begin(bool direct) {
     cur_frame.ok = cur_frame.direct = false;
+    SDL_Window *win = ui_window();
+    if (!win || ui_window_away()) return false;
     int w, h;
-    SDL_GetWindowSizeInPixels(ui_window(), &w, &h);
-    if (!w || !h || ui_window_away()) return false;  // minimised (or the window going away: ui.c)
+    SDL_GetWindowSizeInPixels(win, &w, &h);
+    if (!w || !h) return false;  // minimised
 #ifdef __ANDROID__
     if (!surface_ready()) return false;
+#elif defined(__OHOS__)
+    if (!surface_ready_ohos()) return false;
 #endif
     // All GPU mutations happen here under vk_lock(), after resolving the old
     // scene. Existing attachment caches defer old image destruction safely.
@@ -988,6 +1045,8 @@ static bool frame_begin(bool direct) {
     }
 #ifdef __ANDROID__
     if (r == VK_ERROR_SURFACE_LOST_KHR) { surface_lost = true; return false; }
+#elif defined(__OHOS__)
+    if (r == VK_ERROR_SURFACE_LOST_KHR) { surface_lost = true; ui_ohos_request_window_recreate(); return false; }
 #endif
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { LOG("[vk] acquire failed: %d\n", r); return false; }
     cur_frame.acquired = acquire_sem[slot];
@@ -1105,6 +1164,9 @@ static bool frame_end(const char *shot_path, bool shot_notify) {
 #ifdef __ANDROID__
     if (r == VK_ERROR_OUT_OF_DATE_KHR) recreate_swapchain();
     if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost = true;
+#elif defined(__OHOS__)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) recreate_swapchain();
+    if (r == VK_ERROR_SURFACE_LOST_KHR) { surface_lost = true; ui_ohos_request_window_recreate(); }
 #else
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         step_begin(STEP_SWAPCHAIN);
@@ -1287,7 +1349,7 @@ static SDL_AtomicInt vk_up;  // backend_init has finished (the loading screen wa
 static void exit_handler(void) {
     exiting = true;
     vk_exit_thread = pthread_self();
-    if (g_vk.dev && g_vk_owner != pthread_self()) {  // (inside a submission already: the holder is us, don't self-lock)
+    if (g_vk.dev && (!g_vk_owner_valid || !pthread_equal(g_vk_owner, pthread_self()))) {  // (inside a submission already: the holder is us, don't self-lock)
         pthread_mutex_lock(&g_vk_mutex);
         pthread_mutex_unlock(&g_vk_mutex);
     }

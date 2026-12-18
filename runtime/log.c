@@ -11,6 +11,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#ifdef __OHOS__
+#include <hilog/log.h>
+#endif
 
 #include "log.h"
 
@@ -67,6 +70,21 @@ void rt_log_text(const char *s, size_t n) {
     }
     __atomic_store_n(&g_mid, !bol, __ATOMIC_RELAXED);
     fwrite(out, 1, o, stderr);
+#ifdef __OHOS__
+    const char *p = out, *end = out + o;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (len > 0) {
+            char line[1024];
+            size_t copy = len < sizeof line - 1 ? len : sizeof line - 1;
+            memcpy(line, p, copy);
+            line[copy] = 0;
+            OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU", "%{public}s", line);
+        }
+        p = nl ? nl + 1 : end;
+    }
+#endif
     if (out != local) free(out);
 }
 

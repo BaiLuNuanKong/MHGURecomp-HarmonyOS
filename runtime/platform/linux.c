@@ -40,6 +40,9 @@
 #include "../exitcode.h"
 #include "../log.h"
 #include "../platform.h"
+#ifdef __OHOS__
+#include <SDL3/SDL.h>
+#endif
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -93,7 +96,7 @@ static int ctx_write(const ucontext_t *c) { return (c->uc_mcontext.gregs[REG_ERR
 static uint64_t ctx_pc(const ucontext_t *c) { return c->uc_mcontext.pc; }
 static uint64_t ctx_sp(const ucontext_t *c) { return c->uc_mcontext.sp; }
 static int ctx_write(const ucontext_t *c) {  // (the data abort's ESR, in the records after the registers: bit 6 WnR)
-    const uint8_t *p = c->uc_mcontext.__reserved, *end = p + sizeof c->uc_mcontext.__reserved;
+    const uint8_t *p = (const uint8_t *)c->uc_mcontext.__reserved, *end = p + sizeof c->uc_mcontext.__reserved;
     while (p + sizeof(struct _aarch64_ctx) <= end) {
         const struct _aarch64_ctx *h = (const struct _aarch64_ctx *)p;
         if (!h->magic || h->size < sizeof *h) break;
@@ -212,8 +215,8 @@ static void ww_init(void) {
     }
 #endif
     if (!(have & UFFD_FEATURE_PAGEFAULT_FLAG_WP)) { g_ww = -4; return; }
-#ifdef __ANDROID__
-    // Android: not the synchronous way unless asked for (MHGU_WRITE_WATCH=sync / sync-old): the mprotect tracking below
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // Android/OHOS: not the synchronous way unless asked for (MHGU_WRITE_WATCH=sync / sync-old): the mprotect tracking below
     // instead. 0.21.0 on a Mali-G57 MC2 phone (Vulkan 1.1, a kernel before 6.4: "chunks backed whole") drew the Main
     // Menu's lower half as a UI texture sheet, some players only: a quad drawn with old vertex data, which the vertex
     // cache reuses while the tracking says its pages weren't written. Write protection by page table bit can be lost
@@ -692,8 +695,8 @@ bool plat_reserve_guest(uint64_t base, uint64_t size) {
     if (p != (void *)(uintptr_t)base) return false;
     g_lo = base;
     g_hi = base + size;
-#ifndef __ANDROID__
-    ww_init();  // (Android: ww_start_late, in plat_init)
+#if !defined(__ANDROID__) && !defined(__OHOS__)
+    ww_init();  // (Android: ww_start_late, in plat_init; OHOS: wt_decide, in plat_init)
     wt_decide();
 #endif
     struct sigaction sa = {0};
@@ -903,6 +906,8 @@ void plat_init(void) {
     ww_start_late();
 #endif
     wt_decide();  // (no userfaultfd tracking: the mprotect way. After env.txt, before the renderer's first query)
+#elif defined(__OHOS__)
+    wt_decide();
 #endif
 }
 
@@ -936,11 +941,50 @@ bool plat_exe_path(char *buf, size_t size) {
 // the log goes to log.txt and plat_fatal_notice then points the player at it.
 static bool g_own_log;
 
+#ifdef __OHOS__
+static _Atomic(plat_ohos_terminate_fn) g_ohos_terminate_cb;
+
+__attribute__((visibility("default"))) void plat_ohos_register_terminate(plat_ohos_terminate_fn cb) {
+    atomic_store(&g_ohos_terminate_cb, cb);
+}
+
+void plat_ohos_exit(int code) {
+    fflush(NULL);
+    plat_ohos_terminate_fn cb = atomic_load(&g_ohos_terminate_cb);
+    if (cb) cb(code);
+    pthread_exit(NULL);
+    for (;;) pause();
+}
+
+static const char *ohos_pref_dir(void) {
+    static char dir[PATH_MAX];
+    static bool inited;
+    if (!inited) {
+        inited = true;
+        const char *home = getenv("MHGU_HOME");
+        if (home && *home) {
+            snprintf(dir, sizeof dir, "%s", home);
+        } else {
+            char *pref = SDL_GetPrefPath("io.github.bailunuankong.mhgurecomp", "mhgurecomp");
+            if (pref) {
+                snprintf(dir, sizeof dir, "%s", pref);
+                size_t n = strlen(dir);
+                while (n > 1 && dir[n - 1] == '/') dir[--n] = 0;
+                SDL_free(pref);
+            }
+        }
+    }
+    return dir[0] ? dir : NULL;
+}
+#endif
+
 void plat_standalone(void) {
     char exe[PATH_MAX];
     const char *home = getenv("MHGU_HOME");
 #ifdef __ANDROID__
     if (!home || !*home) home = android_home();
+#elif defined(__OHOS__)
+    if (!home || !*home) home = ohos_pref_dir();
 #endif
     if (home && *home) {
         mkdir(home, 0755);
@@ -974,6 +1018,12 @@ bool plat_user_dir(char *buf, size_t size) {
 #ifdef __ANDROID__
     snprintf(buf, size, "%s", android_home());  // (one folder for everything: the app's own)
     return true;
+#elif defined(__OHOS__)
+    const char *oh = ohos_pref_dir();
+    if (oh) {
+        snprintf(buf, size, "%s", oh);
+        return true;
+    }
 #endif
     const char *base = getenv("XDG_DATA_HOME");
     char fallback[PATH_MAX];
@@ -1058,6 +1108,8 @@ void plat_error_box(const char *msg) {
 #ifdef __ANDROID__
     android_error_box(msg);
     return;
+#elif defined(__OHOS__)
+    return;
 #endif
     // Best effort, and only when there is a display server to ask. Children are reaped by SIG_IGN, so this can't
     // leave a zombie or hold the game up when neither helper is installed.
@@ -1094,7 +1146,7 @@ void plat_error_box(const char *msg) {
 // "X Error of failed request" and exits the process. SDL already copes with the request failing (no device info:
 // the event is dropped), so that one error is let through; every other X error still goes to the handler before.
 // libX11 is SDL's own copy (it opens it at run time): RTLD_NOLOAD, nothing is loaded that SDL didn't.
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
 typedef struct {  // (Xlib's XErrorEvent)
     int type;
     void *display;
@@ -1119,7 +1171,7 @@ static int x11_error(void *display, XErrorEvent_ *e) {
 #endif
 
 void plat_x11_display(void *display) {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     static bool done;
     if (!display || done) return;
     done = true;
@@ -1205,7 +1257,7 @@ static void fault_handler(int sig, siginfo_t *si, void *uc) {
 #else
     if (plat_committed(sp, &end) && end - sp >= 8) lr = *(const uint64_t *)(uintptr_t)sp;
 #endif
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     // In the loader while it opens the game code: a page of the file it couldn't read (cut short after the check in
     // gamelib.c, or a read error from the drive: an SD card). The player is told that, not sent to a crash log.
     extern const char *volatile g_gamelib_loading;  // (runtime/gamelib.c)

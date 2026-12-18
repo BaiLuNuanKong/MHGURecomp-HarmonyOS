@@ -26,25 +26,25 @@
     {SDL_SCANCODE_Q}, {SDL_SCANCODE_E}, {SDL_SCANCODE_TAB}, {SDL_SCANCODE_T}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER}, \
     {SDL_SCANCODE_BACKSPACE}, {SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},          \
     {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL}, {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT}, {KEY_WHEEL_UP}, {KEY_WHEEL_DOWN}}
-// [Graphics] BoldText: on by default on Android (a phone's small screen reads the bolder letters more easily)
-#ifdef __ANDROID__
+// [Graphics] BoldText: on by default on Android/OHOS (a mobile screen reads the bolder letters more easily)
+#if defined(__ANDROID__) || defined(__OHOS__)
 #define BOLD_TEXT_DEFAULT 1
 #define BOLD_TEXT_DEFAULT_INI "On"
 #else
 #define BOLD_TEXT_DEFAULT 0
 #define BOLD_TEXT_DEFAULT_INI "Off"
 #endif
-// [HDR] UnclampedScene: off by default on Android (every scene target in 16-bit float doubles the frame's colour
+// [HDR] UnclampedScene: off by default on Android/OHOS (every scene target in 16-bit float doubles the frame's colour
 // bandwidth, which phones' GPUs can least afford: HDR was reported very laggy there)
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
 #define HDR_SCENE_DEFAULT 0
 #define HDR_SCENE_DEFAULT_INI "Off"
 #else
 #define HDR_SCENE_DEFAULT 1
 #define HDR_SCENE_DEFAULT_INI "On"
 #endif
-// [Anti-aliasing] FXAA: off by default on Android
-#ifdef __ANDROID__
+// [Anti-aliasing] FXAA: off by default on Android/OHOS
+#if defined(__ANDROID__) || defined(__OHOS__)
 #define FXAA_DEFAULT 0
 #define FXAA_DEFAULT_INI "Off"
 #else

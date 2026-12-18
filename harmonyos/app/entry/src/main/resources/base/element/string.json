@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MHGURecomp HarmonyOS runtime"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MHGURecomp HarmonyOS entry ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MHGURecomp"
+    }
+  ]
+}

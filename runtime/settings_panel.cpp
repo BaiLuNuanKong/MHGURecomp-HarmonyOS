@@ -3204,7 +3204,7 @@ std::vector<Row> main_rows() {
     }
     spacer(r, "actions.gap");  // (Save and Reset this tab, and on Menu Options Restart and Exit game, apart)
     if (s.page == APP_PAGE) {
-#ifndef __ANDROID__  // (Android can't start the app again from itself: close it and open it again)
+#if !defined(__ANDROID__) && !defined(__OHOS__)  // (Android/OHOS can't start the app again from itself: close it and open it again)
         action(r, "restart", tr("Restart"), []() { push(View::Restart, "dialog.cancel"); });
 #endif
         action(r, "exit", tr("Exit game"), []() { push(View::Exit, "dialog.cancel"); });

@@ -1,0 +1,6 @@
+{
+  "name": "libmain.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "MHGURecomp native NAPI exit bridge"
+}

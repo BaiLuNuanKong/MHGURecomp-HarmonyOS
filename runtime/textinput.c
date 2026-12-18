@@ -146,7 +146,7 @@ void textinput_update(void) {
     bool screen = textinput_active() || overlay_wants_text();
     if (screen != screen_keyboard) {
         if (g_window_on) SDL_StopTextInput(w), g_window_on = false;  // (before the hint changes: a shown keyboard hides)
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
         SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, screen ? "auto" : "0");
 #else
         if (screen) SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);  // (SDL's own choice again: Steam's hint, the env)

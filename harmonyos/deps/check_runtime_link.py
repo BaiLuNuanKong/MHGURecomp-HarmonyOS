@@ -164,10 +164,12 @@ def inspect_output_so(native, so_path):
     provider_map = {}
     for lib_name, lib_path in [
         ("libSDL3.so", SDL3_SO),
+        ("libhilog_ndk.z.so", sysroot_lib / "libhilog_ndk.z.so"),
         ("libvulkan.so", sysroot_lib / "libvulkan.so"),
         ("libz.so", sysroot_lib / "libz.so"),
         ("libc.so", sysroot_lib / "libc.so"),
     ]:
+        sym_mod.verify_elf_aarch64(lib_path, expected_type=b"\x03\x00")
         provider_map[lib_name] = {sym for sym, _ in sym_mod.parse_nm_symbols(nm_exe, ["-D", "--defined-only"], [lib_path])}
 
     unaccounted_strong = []
@@ -201,6 +203,7 @@ def inspect_output_so(native, so_path):
             "main_defined_global": "main" in all_defined,
             "main_defined_dynamic": "main" in dyn_defined,
             "SDL_main_defined": "SDL_main" in all_defined,
+            "SDL_main_defined_dynamic": "SDL_main" in dyn_defined,
         },
         "dynamic_defined_count": len(dyn_defined),
         "dynamic_undef_total": len(dyn_undef),
@@ -213,6 +216,16 @@ def inspect_output_so(native, so_path):
 def main():
     native = Path(os.environ["DEVECO_SDK_HOME"]) / "default/openharmony/native"
     sym_mod = load_sibling("check_runtime_symbols")
+
+    # Invalidate cached runtime .o files if any runtime source or header was modified.
+    runtime_root = PROJECT / "runtime"
+    if RT_OBJS_DIR.is_dir():
+        newest_hdr = max((p.stat().st_mtime for p in runtime_root.rglob("*.h")), default=0.0)
+        for obj in RT_OBJS_DIR.rglob("*.o"):
+            rel = obj.relative_to(RT_OBJS_DIR).as_posix()[:-2]
+            src = runtime_root / rel
+            if not src.is_file() or max(src.stat().st_mtime, newest_hdr) > obj.stat().st_mtime:
+                obj.unlink()
 
     rt_objs = sym_mod.ensure_runtime_objects(native)
     TP_OBJS_DIR.mkdir(parents=True, exist_ok=True)
@@ -256,6 +269,7 @@ def main():
         *all_objs,
         *static_libs,
         SDL3_SO,
+        "-lhilog_ndk.z",
         "-lvulkan",
         "-lz",
         "-static-libstdc++",

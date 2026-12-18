@@ -19,8 +19,8 @@
 #include "net/discord.h"
 #include "net/net.h"
 #include "romfs.h"
-#ifdef __ANDROID__
-#include <SDL3/SDL_main.h>  // (main becomes SDL_main, which SDL's Java activity calls in libmain.so)
+#if defined(__ANDROID__) || defined(__OHOS__)
+#include <SDL3/SDL_main.h>  // (main becomes SDL_main, which SDL's Java/ArkTS activity calls in libmain.so)
 #endif
 
 #ifndef MHGU_VERSION
@@ -32,6 +32,9 @@ const char *g_game_dir = "game";  // folder holding exefs/ and romfs/ (the playe
 // where the player puts the game files, for the messages below
 #ifdef __ANDROID__
 #define DATA_FOLDER "Android/data/io.github.morerokk.mhgurecomp/files/data on this device"
+#define DATA_SUB(s) "data/" s
+#elif defined(__OHOS__)
+#define DATA_FOLDER "the app's files/data folder on this device"
 #define DATA_SUB(s) "data/" s
 #else
 #define DATA_FOLDER "the data folder next to mhgurecomp.exe"
@@ -262,7 +265,7 @@ int main(int argc, char **argv) {
         g_game_dir = data;
         mods_make_dir();
         cheats_make_dir();
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
         engine_modules_make_dir();
 #endif
         static char save[1024];
@@ -272,6 +275,18 @@ int main(int argc, char **argv) {
         } else {
             LOG("[main] no user data folder: saves go to save\\ beside the executable\n");
         }
+#ifdef __OHOS__
+        {
+            SDL_IOStream *pl = SDL_IOFromFile("assets://pipelines.list", "rb");
+            Sint64 pl_sz = pl ? SDL_GetIOSize(pl) : -1;
+            if (pl) SDL_CloseIO(pl);
+            SDL_IOStream *fn = SDL_IOFromFile("assets://mhgurecomp-cjk.otf", "rb");
+            Sint64 fn_sz = fn ? SDL_GetIOSize(fn) : -1;
+            if (fn) SDL_CloseIO(fn);
+            LOG("[ohos] rawfile probe: pipelines.list=%lld B, mhgurecomp-cjk.otf=%lld B\n",
+                (long long)pl_sz, (long long)fn_sz);
+        }
+#endif
         for (char msg[900]; game_files_problem(data, msg, sizeof msg);) {
             LOG("%s\n", msg);
 #ifdef __ANDROID__
@@ -285,7 +300,7 @@ int main(int argc, char **argv) {
     { void fnprof_init(void); fnprof_init(); }
     crash_handler_install();
     ui_init();
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     engine_modules_init(MHGU_VERSION);  // (the ones engine_modules/enabled.txt lists: runtime/engine_module.c)
 #endif
     {   // The renderer now rather than at the game's nvnDeviceInitialize, so the loading screen shows while the game

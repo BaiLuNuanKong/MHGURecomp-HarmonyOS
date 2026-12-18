@@ -1,10 +1,10 @@
 # MHGURecomp HarmonyOS 适配进展与真机验证基线
 
-本目录存放 `MHGURecomp` 面向 **HarmonyOS 7.0（API 26，ARM64）** 的前期平台探针（[`probe/`](probe/)）、第三方静态库交叉编译与运行时符号/链接校验脚本（[`deps/`](deps/)），以及已验证的真机能力基线。
+本目录存放 `MHGURecomp` 面向 **HarmonyOS 7.0（API 26，ARM64）** 的平台探针（[`probe/`](probe/)）、第三方静态库交叉编译与运行时符号/链接校验脚本（[`deps/`](deps/)）、主应用 HAP 工程骨架（[`app/`](app/)），以及已验证的真机能力基线。
 
 > **当前范围说明**：
-> - 上游渲染层已同步 `b9af54e`（`runtime/nvn/vulkan/device.c`、`runtime/nvn/vulkan/exec.c`、`docs/STATUS.md`），为 Vulkan 1.2 设备提供 `shaderInt64=0` 时的 32-bit 回退路径。
-> - 运行时其余平台适配尚未合入上游；当前阶段已完成全量运行时 + 内置第三方依赖的 OHOS AArch64 交叉编译与 `--no-undefined` 静态链接闭环试跑，本仓库不包含任何游戏本体资源或密钥签名文件。
+> - 本仓库包含最小 `__OHOS__` 运行时适配层、主应用 HAP 工程骨架及真机探针，**不包含任何游戏本体数据、DevEco 本地签名文件或密钥材料**。
+> - 使用者需自行通过 **DevEco Studio** 生成本地调试签名，并自行提供合法转储的游戏数据。
 
 ---
 
@@ -56,6 +56,13 @@
 - **运行时编译与符号审计（Rounds 13–14）**：完成 **`130`** 个上游运行时翻译单元的 OHOS AArch64 编译（`ET_REL`），并对 **`3,060`** 个未定义符号完成分类审计，**`0` 个意外缺失**。
 - **全量静态链接闭环试跑（Round 15）**：`130` 个运行时 `.o` + `28` 个内置第三方/辅助 `.o`（`imgui_cimgui`: 7、`enet`: 8、`fsr_vulkan`: 11、`sgsr2`: 1、`updater_sha256`: 1，共 `158` 个 ELF64 AArch64 `ET_REL`，`0` 编译警告）与 `zstd` / `FFmpeg` / `shaderc`、`libSDL3.so` 成功通过 `-Wl,--no-undefined` 链接，产出 **`26.87 MB`** 的纯 AArch64 `ET_DYN` 共享库，仅依赖 **4 个** `DT_NEEDED`：`libSDL3.so`、`libc.so`、`libvulkan.so`、`libz.so`（无 `libc++_shared.so`）。
 
+### 2.6 主应用 HAP 工程骨架与无游戏数据真机冷启动验证（Rounds 16B–19）
+- **最小 `__OHOS__` 运行时适配层**：完成 `runtime/` 下平台入口、配置存储、游戏资源定位、`OHAudio` 生命周期、Vulkan 回退、UI/文本输入与退出码处理等 HarmonyOS 适配改动。
+- **主应用 HAP 工程（[`harmonyos/app/`](app/)）**：搭建 ArkTS `EntryAbility` + SDL3 `XComponent` + `libmain.so`（CMake）主工程骨架，并配套 `verify_hap.py` 校验包内清单、`rawfile` 资源、`DT_NEEDED` 与动态导出符号（`SDL_main` 导出、`main` 隐藏）。
+- **优雅退出桥接（NAPI `terminateSelf()`）**：通过 `ohos_exit_bridge.c` 与 `EntryAbility.ets` 在主线程退出时调用 `UIAbilityContext.terminateSelf()`，避免 `appspawn` 进程内直接 `exit()` 触发 `SIGABRT`。
+- **`rawfile`（`assets://`）资源加载**：支持从应用只读 `rawfile` 目录加载 `pipelines.list`、`mhgurecomp-cjk.otf` 与许可文本。
+- **`GEM-W00` HarmonyOS 7.0.0 真机冷启动验证（无游戏数据）**：在未放入游戏数据的情况下完成真机安装与冷启动验证，确认可正常拉起并进入缺失游戏数据后的优雅退出流程，无崩溃、无退出 `SIGABRT`。
+
 ---
 
 ## 3. 构建与复现指南
@@ -79,14 +86,17 @@ pwsh -File harmonyos/probe/build.ps1
 # 或显式指定 DevEco Studio 路径：
 pwsh -File harmonyos/probe/build.ps1 -DevEco "<DevEco Studio 安装路径>"
 
-# 3. 校验 130 个运行时单元、符号表与 158 个目标文件的 --no-undefined 全量链接
+# 3. 校验运行时单元、符号表与 --no-undefined 全量链接
 python -I -B harmonyos/deps/check_runtime.py
 python -I -B harmonyos/deps/check_runtime_symbols.py
 python -I -B harmonyos/deps/check_runtime_link.py
+
+# 4. 编译主应用 HAP 骨架（需先准备 harmonyos/.cache/SDL 与上述静态库）
+pwsh -File harmonyos/app/build.ps1
 ```
 
-### 3.3 探针真机签名与日志校验
-1. 使用 **DevEco Studio** 打开 `harmonyos/probe/` 目录，通过 IDE 的 **自动签名（Automatically generate signature）** 生成本地调试签名并编译已签名 HAP（签名文件与 `build-profile.json5` 均被 `.gitignore` 忽略，请勿提交）。
+### 3.3 真机签名与安装
+1. 使用 **DevEco Studio** 打开 `harmonyos/probe/` 或 `harmonyos/app/` 目录，通过 IDE 的 **自动签名（Automatically generate signature）** 生成本地调试签名并编译已签名 HAP（`.sign/` 与 `build-profile.json5` 均被 `.gitignore` 忽略，请勿提交）。
 2. 安装并抓取日志后，可使用校验脚本验证 `shaderc` 与三角形前后台恢复输出：
 
 ```powershell

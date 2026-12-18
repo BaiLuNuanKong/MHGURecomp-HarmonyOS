@@ -1162,7 +1162,7 @@ static bool lobby_header(uint8_t *h, const char *key) {
     while (*k == ' ') k++;
     size_t n = strlen(k);
     while (n && k[n - 1] == ' ') n--;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     if (!n) k = "public-phone", n = strlen(k);
 #endif
     if (!n) return false;

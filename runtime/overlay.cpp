@@ -481,7 +481,7 @@ static bool can_read(const char *path) {  // (an absolute path; SDL: UTF-8 on Wi
 // A file beside the program (the release's fonts): the game's folder is not always the program's (MHGU_HOME, a game
 // folder given on the command line), so not a path relative to the current one. (Not on Android: the program there is
 // the system's app_process.)
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
 static std::string beside_program(const char *name) {
     char exe[1024];
     if (!plat_exe_path(exe, sizeof exe)) return name;
@@ -499,8 +499,8 @@ static std::string beside_program(const char *name) {
 // so the Language list's 中文 and 한국어 show in every language. On Android it is in the APK's assets (android/apk.mk):
 // the name alone, which font_file finds there. ("": not there)
 static std::string release_font(const char *name) {
-#ifdef __ANDROID__
-    SDL_IOStream *io = SDL_IOFromFile(name, "rb");  // (a relative path: the APK's assets)
+#if defined(__ANDROID__) || defined(__OHOS__)
+    SDL_IOStream *io = SDL_IOFromFile(name, "rb");  // (a relative path: APK assets / OHOS rawfile)
     if (io) SDL_CloseIO(io);
     return io ? std::string(name) : std::string();
 #else
@@ -513,7 +513,7 @@ static std::string release_font(const char *name) {
 // is not a file is looked for in the APK's assets (the release's fonts); SDL would look there first for a relative
 // path, and a mod's font path may be relative to the app's folder, so stdio comes first.
 static void *font_file(const char *path, size_t *n) {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     return SDL_LoadFile(utf8_path(path).c_str(), n);
 #else
     void *data = nullptr;

@@ -1227,7 +1227,7 @@ static void apply_gain(SDL_AudioStream *st);
 // target, SDL's two periods mixed ahead, AAudio's two periods): ~60 ms more delay than on a PC. 480 frames (10 ms)
 // as on a PC; the environment's SDL_AUDIO_DEVICE_SAMPLE_FRAMES (env.txt) still wins, e.g. 960 for the old size.
 static bool audio_start(void) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     // (libc's getenv: env.txt's setenv may come after SDL took its own copy of the environment)
     const char *e = getenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES");
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, e && atoi(e) > 0 ? e : "480");  // (read when a device is opened)

@@ -19,6 +19,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>  // ftruncate (mingw pulls it in through another header; POSIX does not)
+#ifdef __OHOS__
+#include <SDL3/SDL.h>
+#endif
 #ifdef __x86_64__
 #include <immintrin.h>
 #endif
@@ -3291,6 +3294,8 @@ static void plist_load(void) {
     } else {
 #ifdef __ANDROID__
         snprintf(path, sizeof path, "pipelines.list");  // (the APK's copy, unpacked into the app's folder: android.c)
+#elif defined(__OHOS__)
+        snprintf(path, sizeof path, "assets://pipelines.list");
 #else
         char exe[1024];
         if (!plat_exe_path(exe, sizeof exe)) return;
@@ -3300,6 +3305,25 @@ static void plist_load(void) {
         snprintf(path, sizeof path, "%spipelines.list", exe);
 #endif
     }
+#ifdef __OHOS__
+    size_t sz = 0;
+    uint8_t *buf = (uint8_t *)SDL_LoadFile(path, &sz);
+    if (!buf) return;
+    const ListHeader *h = (const ListHeader *)buf;
+    if (sz < sizeof *h || memcmp(h->magic, "MHGUPL1", 8) || h->key_size != sizeof(ShaderKey) ||
+        h->pipe_size != sizeof(PipeKey) || h->rec_size != sizeof(ListRec) || h->count > 1000000) {
+        LOG("[vk] %s: not a pipeline list of this version, not used\n", path);
+        SDL_free(buf);
+        return;
+    }
+    size_t avail = (sz - sizeof *h) / sizeof *plist;
+    uint32_t cnt = h->count < avail ? h->count : (uint32_t)avail;
+    plist = calloc(cnt ? cnt : 1, sizeof *plist);
+    plist_done = calloc(cnt ? cnt : 1, 1);
+    if (plist && cnt) memcpy(plist, buf + sizeof *h, cnt * sizeof *plist);
+    plist_n = plist ? (int)cnt : 0;
+    SDL_free(buf);
+#else
     FILE *f = fopen(path, "rb");
     if (!f) return;
     ListHeader h;
@@ -3313,6 +3337,7 @@ static void plist_load(void) {
     plist_done = calloc(h.count ? h.count : 1, 1);
     plist_n = plist ? (int)fread(plist, sizeof *plist, h.count, f) : 0;
     fclose(f);
+#endif
     int now = 0, built = 0;
     for (int i = 0; i < plist_n; i++) {
         if (plist[i].magic != LISTREC_MAGIC || plist[i].k.ncolor > 8) { plist_done[i] = 1; continue; }

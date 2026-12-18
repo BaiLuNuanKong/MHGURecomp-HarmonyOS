@@ -28,6 +28,36 @@ void ui_request_exit_menu(void) { SDL_SetAtomicInt(&requested_action, 12); }  //
 void ui_request_import(int what) { SDL_SetAtomicInt(&requested_action, 2 + what); }
 static SDL_AtomicInt away;
 bool ui_window_away(void) { return SDL_GetAtomicInt(&away) != 0; }
+#ifdef __OHOS__
+static Uint32 ohos_lifecycle_event;
+static SDL_AtomicInt ohos_recreate_window;
+void ui_ohos_request_window_recreate(void) { SDL_SetAtomicInt(&ohos_recreate_window, 1); }
+#ifndef MHGU_NULL_BACKEND
+void vk_lock(void);
+void vk_unlock(void);
+void vk_ohos_surface_lost(void);
+#endif
+static bool SDLCALL ohos_watch_lifecycle(void *userdata, SDL_Event *event) {
+    (void)userdata;
+    switch (event->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        SDL_SetAtomicInt(&away, 1);
+        /* fallthrough */
+    case SDL_EVENT_TERMINATING:
+    case SDL_EVENT_WILL_ENTER_FOREGROUND:
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        if (ohos_lifecycle_event) {
+            SDL_Event copy = {0};
+            copy.type = ohos_lifecycle_event;
+            copy.user.code = (Sint32)event->type;
+            SDL_PeepEvents(&copy, 1, SDL_ADDEVENT, 0, 0);
+        }
+        break;
+    }
+    return true;
+}
+#endif
 #ifdef __ANDROID__
 bool android_import(int what, bool running);  // (runtime/platform/android.c)
 int android_take_picked(char *out, size_t size);
@@ -114,7 +144,7 @@ static void fit_desktop(SDL_DisplayID d, int *w, int *h) {
 // screen opens on the monitor it was last on too. The size dragged to is kept while Resolution is the one it was kept
 // with (a new Resolution in the settings wins). Written a second after the window stops moving and when the game closes. Not on
 // Android (one screen) nor Wayland (a program can't place its windows there), nor with MHGU_HIDDEN.
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
 #define PLACE_FILE "window.txt"
 static int win_x = SDL_WINDOWPOS_UNDEFINED, win_y;
 static bool win_max, win_full, place_kept;
@@ -206,7 +236,7 @@ static void track_place(const SDL_Event *e) {
 // stays shown when full screen comes while one is open: F11, Alt+Enter).
 static void set_fullscreen(bool on) {
     bool was = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     // (maximized: not its windowed size, which track_place has - else the window came back from maximized as big as
     // the screen)
     bool max_kept = place_kept && (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED);
@@ -229,7 +259,7 @@ static void set_fullscreen(bool on) {
         SDL_SetWindowFullscreenMode(window, NULL);
     }
     SDL_SetWindowFullscreen(window, on);
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     if (place_kept && win_full != on) win_full = on, place_dirty = SDL_GetTicks();  // (to start this way next time)
 #endif
     if (!on && was) {  // (SDL restores the frame's size as the client size after an exclusive mode: set it again)
@@ -237,7 +267,7 @@ static void set_fullscreen(bool on) {
         SDL_DisplayID d = SDL_GetDisplayForWindow(window);
         fit_desktop(d, &win_w, &win_h);
         SDL_SetWindowSize(window, win_w, win_h);
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
         // (back where it was windowed, when that was on this monitor. Not checked against the monitor's free area: just
         // out of an exclusive mode, Windows still gives that mode's, 1440x1920 for a 1440x3440 monitor, which would
         // move the window. The place was on the desktop when it was kept.)
@@ -253,7 +283,7 @@ static void set_fullscreen(bool on) {
 
 // The window's icon. Windows takes it from the exe (extras/icon/mhgurecomp.rc) and Android from the launcher icon, so only
 // Linux sets one: extras/icon/mhgurecomp-128.png, built into the program (the path is relative to the repo, where make runs).
-#if !defined(_WIN32) && !defined(__ANDROID__)
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__OHOS__)
 __asm__(".pushsection .rodata\n.globl mhgu_icon_png\nmhgu_icon_png:\n.incbin \"extras/icon/mhgurecomp-128.png\"\n"
         ".globl mhgu_icon_png_end\nmhgu_icon_png_end:\n.popsection");
 extern const unsigned char mhgu_icon_png[], mhgu_icon_png_end[];
@@ -355,14 +385,46 @@ static void set_window_icon(void) {
 static void set_window_icon(void) {}
 #endif
 
+static SDL_Window *create_main_window(void) {
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifndef MHGU_NULL_BACKEND
+    flags |= SDL_WINDOW_VULKAN;
+#endif
+    if (getenv("MHGU_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;
+    SDL_PropertiesID props = SDL_CreateProperties();
+#if !defined(__ANDROID__) && !defined(__OHOS__)
+    load_place();  // (where it was when the game last closed, on a monitor still there; else where the system puts it)
+    SDL_DisplayID d = place_display();
+    fit_desktop(d, &win_w, &win_h);
+    if (d) {
+        keep_on(d);
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, win_x);
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, win_y);
+        if (win_max) flags |= SDL_WINDOW_MAXIMIZED;
+        LOG("[ui] window at %d,%d%s (%s)\n", win_x, win_y, win_max ? ", maximized" : "", PLACE_FILE);
+    } else if (win_x != SDL_WINDOWPOS_UNDEFINED) {
+        LOG("[ui] the monitor of %s's place (%d,%d) is gone: the window opens where the system puts it\n", PLACE_FILE,
+            win_x, win_y);
+        place_gone = true, win_max = false;
+    }
+#endif
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Monster Hunter Generations Ultimate");
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)flags);
+    SDL_Window *w = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    return w;
+}
+
 void ui_init(void) {
-#ifdef __ANDROID__
-    // SDL's poll sentinel makes SDL_WaitEventTimeout spin on Android: every pump pushes one, and pushing an event queues
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // SDL's poll sentinel makes SDL_WaitEventTimeout spin on Android/OHOS: every pump pushes one, and pushing an event queues
     // a WAKE lifecycle event that releases the next wait at once, so the wait never blocks (this thread sat at 100% of a
     // core, with no syscalls). Without the sentinel it blocks until an event arrives or the timeout is up.
     SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
     // Steam Input on a Wayland desktop. SDL 3.4 opens a Wayland window when the compositor has fifo-v1 (KDE Plasma 6),
     // but Steam tells whether the game is in front from X11 focus and can't see a Wayland window: it keeps its Desktop
     // layout and the virtual pad it made for the game sends nothing (reported on CachyOS and SteamOS desktop mode).
@@ -375,7 +437,11 @@ void ui_init(void) {
     if (steam_x11) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO)) FATAL("SDL_Init: %s\n", SDL_GetError());
-#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef __OHOS__
+    ohos_lifecycle_event = SDL_RegisterEvents(1);
+    if (ohos_lifecycle_event) SDL_AddEventWatch(ohos_watch_lifecycle, NULL);
+#endif
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
     if (steam_x11)
         LOG("[ui] started by Steam on a Wayland desktop: X11 first, so Steam Input sees the window in front "
             "(SDL_VIDEO_DRIVER=wayland for Wayland)\n");
@@ -419,51 +485,24 @@ void ui_init(void) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, g_config.background_input ? "1" : "0");
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) FATAL("SDL_InitSubSystem: %s\n", SDL_GetError());
     win_w = g_config.width, win_h = g_config.height;
-#ifdef __ANDROID__
-    // (a resizable window may turn any way on Android, whatever the manifest says: landscape only. The window
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // (a resizable window may turn any way on Android/OHOS, whatever the manifest says: landscape only. The window
     // fills the screen there, so the settings' size does not apply.)
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-#ifndef MHGU_NULL_BACKEND
-    flags |= SDL_WINDOW_VULKAN;
-#endif
-    if (getenv("MHGU_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;
-    SDL_PropertiesID props = SDL_CreateProperties();
-#ifndef __ANDROID__
-    load_place();  // (where it was when the game last closed, on a monitor still there; else where the system puts it)
-    SDL_DisplayID d = place_display();
-    fit_desktop(d, &win_w, &win_h);
-    if (d) {
-        keep_on(d);
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, win_x);
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, win_y);
-        if (win_max) flags |= SDL_WINDOW_MAXIMIZED;
-        LOG("[ui] window at %d,%d%s (%s)\n", win_x, win_y, win_max ? ", maximized" : "", PLACE_FILE);
-    } else if (win_x != SDL_WINDOWPOS_UNDEFINED) {
-        LOG("[ui] the monitor of %s's place (%d,%d) is gone: the window opens where the system puts it\n", PLACE_FILE,
-            win_x, win_y);
-        place_gone = true, win_max = false;
-    }
-#endif
-    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Monster Hunter Generations Ultimate");
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)flags);
-    window = SDL_CreateWindowWithProperties(props);
-    SDL_DestroyProperties(props);
+    window = create_main_window();
     if (!window) {
         rt_blame(EXIT_CANT_START);  // (no Vulkan driver for the window, or no display)
         FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
     }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__OHOS__)
     // (no place kept yet: where the system put it, so a window maximized or resized without being moved is kept too)
     if (place_kept && win_x == SDL_WINDOWPOS_UNDEFINED) SDL_GetWindowPosition(window, &win_x, &win_y);
 #endif
     // (NULL but on X11: a controller unplugged mid-request must not close the game, platform/linux.c)
     plat_x11_display(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL));
     set_window_icon();
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     if (g_config.display_mode != DISPLAY_WINDOWED) set_fullscreen(true);
 #else
     // (Mode, or how the game was closed: windowed after F11 from full screen, or full screen after F11 from Windowed -
@@ -502,13 +541,56 @@ int ui_run(void) {
                     overlay_request_close();
                     continue;
                 }
-#ifndef __ANDROID__
+#ifdef __OHOS__
+                if (ohos_lifecycle_event && e.type == ohos_lifecycle_event) {
+                    Uint32 ltype = (Uint32)e.user.code;
+                    if (ltype == SDL_EVENT_TERMINATING) {
+                        LOG("[ui] terminating\n");
+                        rt_exit(EXIT_NORMAL);
+                    } else if (ltype == SDL_EVENT_WILL_ENTER_BACKGROUND || ltype == SDL_EVENT_DID_ENTER_BACKGROUND) {
+                        SDL_SetAtomicInt(&away, 1);
+#ifndef MHGU_NULL_BACKEND
+                        vk_ohos_surface_lost();
+#endif
+                    } else if (ltype == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                        SDL_SetAtomicInt(&ohos_recreate_window, 1);
+                    }
+                    continue;
+                }
+#endif
+#if !defined(__ANDROID__) && !defined(__OHOS__)
                 track_place(&e);
 #endif
                 host_input_event(&e);
             } while (SDL_PollEvent(&e));
         }
-#ifndef __ANDROID__
+#ifdef __OHOS__
+        if (SDL_GetAtomicInt(&ohos_recreate_window)) {
+            SDL_SetAtomicInt(&away, 1);
+#ifndef MHGU_NULL_BACKEND
+            vk_ohos_surface_lost();
+            vk_lock();
+#endif
+            if (window) { SDL_DestroyWindow(window); window = NULL; }
+#ifndef MHGU_NULL_BACKEND
+            vk_unlock();
+#endif
+            SDL_Window *nw = create_main_window();
+            if (nw) {
+#ifndef MHGU_NULL_BACKEND
+                vk_lock();
+#endif
+                window = nw;
+#ifndef MHGU_NULL_BACKEND
+                vk_unlock();
+#endif
+                if (g_config.display_mode != DISPLAY_WINDOWED) set_fullscreen(true);
+                SDL_SetAtomicInt(&ohos_recreate_window, 0);
+                SDL_SetAtomicInt(&away, 0);
+            }
+        }
+#endif
+#if !defined(__ANDROID__) && !defined(__OHOS__)
         if (place_dirty && SDL_GetTicks() - place_dirty >= 1000) save_place();
 #endif
         int action = SDL_SetAtomicInt(&requested_action, 0);

@@ -38,7 +38,7 @@ static SDL_AtomicInt live_kerning;
 static SDL_AtomicInt live_bold;
 // [HDR]
 static SDL_AtomicInt live_hdr, live_hdr_format, live_hdr_gamma = {HDR_GAMMA_22}, live_hdr_tonemap = {HDR_TONEMAP_RENODRT};
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
 static SDL_AtomicInt live_hdr_scene = {0}, live_hdr_analysis;  // (config.c HDR_SCENE_DEFAULT)
 #else
 static SDL_AtomicInt live_hdr_scene = {1}, live_hdr_analysis;

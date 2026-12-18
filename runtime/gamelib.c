@@ -177,7 +177,7 @@ bool gamelib_load(char *why, size_t why_size) {
     if (env && *env) {
         snprintf(path, sizeof path, "%s", env);
     } else {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
         snprintf(path, sizeof path, "%s", GAMELIB_NAME);  // (by name: the app's own libraries are on its linker's path)
 #else
         char exe[1024];
@@ -188,7 +188,7 @@ bool gamelib_load(char *why, size_t why_size) {
         snprintf(path, sizeof path, "%s%s", exe, GAMELIB_NAME);
 #endif
     }
-#ifndef __ANDROID__  // (Android: in the APK, which the system checked when it installed it)
+#if !defined(__ANDROID__) && !defined(__OHOS__)  // (Android/OHOS: in the package, checked at install)
     check_file(path);
 #endif
 #ifdef _WIN32

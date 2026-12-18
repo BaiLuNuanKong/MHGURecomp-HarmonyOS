@@ -87,6 +87,11 @@ void plat_fatal_notice(void);
 // The window's X11 Display (SDL_PROP_WINDOW_X11_DISPLAY_POINTER), once it is made: a device unplugged while SDL
 // still asks X about it is not a reason to close the game (linux.c). Nothing to do elsewhere.
 void plat_x11_display(void *display);
+#ifdef __OHOS__
+typedef void (*plat_ohos_terminate_fn)(int code);
+__attribute__((visibility("default"))) void plat_ohos_register_terminate(plat_ohos_terminate_fn cb);
+void plat_ohos_exit(int code) __attribute__((noreturn));
+#endif
 
 // ---- diagnostics
 const char *plat_symbol(uint64_t pc, uint64_t *offset);

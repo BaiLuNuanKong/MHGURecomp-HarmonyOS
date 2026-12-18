@@ -29,7 +29,11 @@ const char *rt_exit_meaning(int code) {
 void rt_exit(int code) {
     g_status = code;
     LOG("[exit] code %d (%s)\n", code, rt_exit_meaning(code));
+#ifdef __OHOS__
+    plat_ohos_exit(code);
+#else
     exit(code);
+#endif
 }
 
 int rt_exit_status(void) { return g_status; }
