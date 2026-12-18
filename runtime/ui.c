@@ -13,6 +13,10 @@
 #include "mods.h"
 #include "kernel.h"
 #include "rt.h"
+#ifdef __OHOS__
+#include "platform/ohos_gamepad.h"
+static void ohos_pad_rt_log(const char *msg) { LOG("%s\n", msg); }
+#endif
 #ifdef MHGU_DUAL_SCREEN
 #include "nvn/vulkan/second_display.h"
 #endif
@@ -484,6 +488,10 @@ void ui_init(void) {
     // Subsequent saved changes are consumed by the host thread in ui_run().
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, g_config.background_input ? "1" : "0");
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) FATAL("SDL_InitSubSystem: %s\n", SDL_GetError());
+#ifdef __OHOS__
+    ohos_gamepad_set_logger(ohos_pad_rt_log);
+    ohos_gamepad_init();
+#endif
     win_w = g_config.width, win_h = g_config.height;
 #if defined(__ANDROID__) || defined(__OHOS__)
     // (a resizable window may turn any way on Android/OHOS, whatever the manifest says: landscape only. The window
@@ -519,6 +527,9 @@ void ui_toggle_fullscreen(void) {
 int ui_run(void) {
     int background = config_live_background_input();
     for (;;) {
+#ifdef __OHOS__
+        ohos_gamepad_pump();
+#endif
         int wanted_background = config_live_background_input();
         if (wanted_background != background) {
             SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, wanted_background ? "1" : "0");

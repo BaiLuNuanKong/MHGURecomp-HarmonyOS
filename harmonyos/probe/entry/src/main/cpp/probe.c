@@ -5,7 +5,13 @@
 #include <vulkan/vulkan.h>
 #include "addr_probe.h"
 #include "caps_probe.h"
+#include "ohos_gamepad.h"
 #include "triangle.h"
+
+static void pad_probe_log(const char *msg)
+{
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU_PROBE", "%{public}s", msg);
+}
 
 #define INFO(...) OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "VkProbe", __VA_ARGS__)
 #define ERROR(...) OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0001, "VkProbe", __VA_ARGS__)
@@ -237,7 +243,7 @@ int main(int argc, char **argv)
     (void)argv;
     int exit_code = 1;
     bool watching = false, loader = false;
-    if (!SDL_Init(SDL_INIT_VIDEO) ||
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
         !(lifecycle = SDL_RegisterEvents(1)) ||
         !(watching = SDL_AddEventWatch(watch_lifecycle, NULL)) ||
         !(loader = SDL_Vulkan_LoadLibrary(NULL)) ||
@@ -247,6 +253,9 @@ int main(int argc, char **argv)
     }
     INFO("video driver %{public}s", SDL_GetCurrentVideoDriver());
     addr_probe_run_runtime_tests();
+    ohos_gamepad_set_logger(pad_probe_log);
+    ohos_gamepad_set_verbose(true);
+    ohos_gamepad_init();
     caps_probe_run();
     VkResult result = init_gpu();
     if (result != VK_SUCCESS) {
@@ -257,8 +266,34 @@ int main(int argc, char **argv)
     bool background = false, orange = false, dirty = true, first = true, resumed = false;
     unsigned retries = 0, before_background = 0;
     for (;;) {
+        ohos_gamepad_pump();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+                SDL_Gamepad *gp = SDL_OpenGamepad(e.gdevice.which);
+                OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU_PROBE",
+                             "SDL_EVENT_GAMEPAD_ADDED id=%{public}u name=%{public}s open=%{public}d",
+                             (unsigned)e.gdevice.which,
+                             gp && SDL_GetGamepadName(gp) ? SDL_GetGamepadName(gp) : "?",
+                             gp ? 1 : 0);
+            } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                SDL_Gamepad *gp = SDL_GetGamepadFromID(e.gdevice.which);
+                OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU_PROBE",
+                             "SDL_EVENT_GAMEPAD_REMOVED id=%{public}u", (unsigned)e.gdevice.which);
+                if (gp) SDL_CloseGamepad(gp);
+            } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+                OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU_PROBE",
+                             "SDL_EVENT_GAMEPAD_BUTTON_%{public}s id=%{public}u btn=%{public}s",
+                             e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? "DOWN" : "UP",
+                             (unsigned)e.gbutton.which,
+                             SDL_GetGamepadStringForButton((SDL_GamepadButton)e.gbutton.button));
+            } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.value > 8000 || e.gaxis.value < -8000)) {
+                OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "MHGU_PROBE",
+                             "SDL_EVENT_GAMEPAD_AXIS_MOTION id=%{public}u axis=%{public}s val=%{public}d",
+                             (unsigned)e.gaxis.which,
+                             SDL_GetGamepadStringForAxis((SDL_GamepadAxis)e.gaxis.axis),
+                             (int)e.gaxis.value);
+            }
             Uint32 type = e.type == lifecycle ? (Uint32)e.user.code : e.type;
             switch (type) {
             case SDL_EVENT_QUIT:
@@ -347,6 +382,7 @@ int main(int argc, char **argv)
         }
     }
 done:
+    ohos_gamepad_shutdown();
     if (watching) SDL_RemoveEventWatch(watch_lifecycle, NULL);
     release_surface();
     if (device) {

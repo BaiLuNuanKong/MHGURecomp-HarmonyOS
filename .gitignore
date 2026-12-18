@@ -53,6 +53,7 @@ server/mhgurecomp-hubserver.exe
 /harmonyos/app/build/
 /harmonyos/app/entry/.cxx/
 /harmonyos/app/entry/build/
+/harmonyos/app/entry/libs/
 /harmonyos/app/entry/src/main/resources/rawfile/
 /harmonyos/app/oh_modules/
 /harmonyos/app/entry/oh_modules/

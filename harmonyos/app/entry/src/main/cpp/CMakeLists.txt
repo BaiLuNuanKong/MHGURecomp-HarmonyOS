@@ -184,5 +184,6 @@ target_link_libraries(main PRIVATE
     vulkan
     z
     hilog_ndk.z
+    ohgame_controller.z
     ace_napi.z
 )

@@ -14,8 +14,16 @@ EXPECTED_NEEDED = {
     "libace_napi.z.so",
     "libc.so",
     "libhilog_ndk.z.so",
+    "libohgame_controller.z.so",
     "libvulkan.so",
     "libz.so",
+}
+
+GAMELIB_ALLOWED_NEEDED = {
+    "libmain.so",
+    "libc.so",
+    "libm.so",
+    "libdl.so",
 }
 
 EXPECTED_RAWFILES = (
@@ -118,6 +126,7 @@ def verify(path):
             require(names.count(raw) == 1, f"missing bundled rawfile: {raw}")
 
         sizes = {}
+        gamelib_info = None
         for lib in ("libSDL3.so", "libmain.so"):
             name = "libs/arm64-v8a/" + lib
             require(names.count(name) == 1, f"expected one {name}")
@@ -128,7 +137,30 @@ def verify(path):
             sizes[lib] = len(data)
             if lib == "libmain.so":
                 info = inspect_libmain(data, llvm_bin)
-        return sizes, info
+        gamelib_name = "libs/arm64-v8a/libmhgugame.so"
+        if gamelib_name in names:
+            require(names.count(gamelib_name) == 1, f"expected one {gamelib_name}")
+            gdata = hap.read(gamelib_name)
+            require(len(gdata) >= 64 and gdata[:7] == b"\x7fELF\x02\x01\x01"
+                    and gdata[16:20] == b"\x03\x00\xb7\x00",
+                    f"{gamelib_name} is not an ELF64 little-endian AArch64 shared object")
+            with tempfile.TemporaryDirectory() as tmp:
+                gpath = Path(tmp) / "libmhgugame.so"
+                gpath.write_bytes(gdata)
+                gdyn = subprocess.run([llvm_bin / "llvm-readobj.exe", "--dynamic-table", str(gpath)],
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+                gneeded = [line.split("[", 1)[1].split("]", 1)[0]
+                           for line in gdyn.stdout.splitlines()
+                           if "NEEDED" in line and "Shared library:" in line]
+                require("libmain.so" in gneeded, f"{gamelib_name} missing libmain.so in DT_NEEDED: {gneeded}")
+                require(set(gneeded) <= GAMELIB_ALLOWED_NEEDED, f"{gamelib_name} unexpected DT_NEEDED: {gneeded}")
+                gnm = subprocess.run([llvm_bin / "llvm-nm.exe", "-D", "--defined-only", str(gpath)],
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+                gexp = {line.split()[-1] for line in gnm.stdout.splitlines() if len(line.split()) >= 3}
+                require("mhgugame_tables" in gexp and "mhgugame_cpu_needs" in gexp,
+                        f"{gamelib_name} missing mhgugame_tables or mhgugame_cpu_needs export")
+                gamelib_info = {"size": len(gdata), "needed": gneeded}
+        return sizes, info, gamelib_info
 
 
 if __name__ == "__main__":
@@ -137,13 +169,15 @@ if __name__ == "__main__":
     parser.add_argument("hap", nargs="?", default=str(default_hap))
     args = parser.parse_args()
     try:
-        sizes, info = verify(args.hap)
+        sizes, info, gamelib_info = verify(args.hap)
     except (OSError, zipfile.BadZipFile, ValueError, KeyError, TypeError,
             AttributeError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")
     hap_size = Path(args.hap).stat().st_size
     print(f"PASS: {args.hap} ({hap_size} bytes)")
     print(f"  libSDL3.so={sizes['libSDL3.so']} B, libmain.so={sizes['libmain.so']} B")
+    if gamelib_info:
+        print(f"  libmhgugame.so={gamelib_info['size']} B, DT_NEEDED={gamelib_info['needed']}, exports=[mhgugame_tables, mhgugame_cpu_needs]")
     print(f"  SDL_main=exported, main=not-exported, dyn_exports={info['dyn_export_count']}")
     print(f"  sections: .init_array={info['init_array_size']} B, hle_impls={info['hle_impls_size']} B, services={info['services_size']} B")
     print(f"  DT_NEEDED={info['needed']}")

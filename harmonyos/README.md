@@ -3,8 +3,22 @@
 本目录存放 `MHGURecomp` 面向 **HarmonyOS 7.0（API 26，ARM64）** 的平台探针（[`probe/`](probe/)）、第三方静态库交叉编译与运行时符号/链接校验脚本（[`deps/`](deps/)）、主应用 HAP 工程骨架（[`app/`](app/)），以及已验证的真机能力基线。
 
 > **当前范围说明**：
-> - 本仓库包含最小 `__OHOS__` 运行时适配层、主应用 HAP 工程骨架及真机探针，**不包含任何游戏本体数据、DevEco 本地签名文件或密钥材料**。
-> - 使用者需自行通过 **DevEco Studio** 生成本地调试签名，并自行提供合法转储的游戏数据。
+> - 本仓库包含最小 `__OHOS__` 运行时适配层、主应用 HAP 工程骨架及真机探针，**不包含任何游戏本体数据（ExeFS / RomFS / `libmhgugame.so`）、DevEco 本地签名文件或密钥材料**。
+> - 使用者需自行通过 **DevEco Studio** 生成本地调试签名，并自行提供合法转储的 MHGU v1.4.0 游戏数据。
+
+---
+
+## HarmonyOS 7.0+ 真机实机运行展示（GEM-W00）
+
+已在 **HUAWEI MatePad Pro Max（`GEM-W00` / HarmonyOS 7.0+）** 完成《怪物猎人 XX（MHGU）》原生 AArch64 重编译实机首启与可玩验证：**5,582 个着色器全部编译通过（0 失败）**、**1,004 条预置图形管线全部命中**、**3000×2000 Vulkan Mailbox 交换链**、**48 kHz OHAudio 音频输出**、**简体中文 ImGui 设置悬浮窗**及 **Game Controller Kit 实体手柄映射**均正常工作。
+
+| 启动标题界面 | 简体中文 ImGui 设置菜单 |
+| :---: | :---: |
+| ![MHGU Title Screen on HarmonyOS](docs/screenshots/01-title-screen.jpg) | ![Simplified Chinese ImGui Settings Overlay](docs/screenshots/02-settings-overlay-zh.jpg) |
+
+| 贝鲁纳村全景 | 贝鲁纳村猎人视角 | 跳狗龙狩猎实机战斗 |
+| :---: | :---: | :---: |
+| ![Bherna Village Overview](docs/screenshots/03-bherna-village.jpg) | ![Bherna Village Hunter View](docs/screenshots/04-bherna-village-hunter.jpg) | ![Great Maccao Hunt Gameplay](docs/screenshots/05-hunt-great-maccao.jpg) |
 
 ---
 
@@ -63,6 +77,12 @@
 - **`rawfile`（`assets://`）资源加载**：支持从应用只读 `rawfile` 目录加载 `pipelines.list`、`mhgurecomp-cjk.otf` 与许可文本。
 - **`GEM-W00` HarmonyOS 7.0.0 真机冷启动验证（无游戏数据）**：在未放入游戏数据的情况下完成真机安装与冷启动验证，确认可正常拉起并进入缺失游戏数据后的优雅退出流程，无崩溃、无退出 `SIGABRT`。
 
+### 2.7 实机首启、手柄桥接与离线重编译闭环（Rounds 21–24）
+- **Game Controller Kit → SDL3 虚拟手柄桥接（Round 21）**：新增 `runtime/platform/ohos_gamepad.h` / `ohos_gamepad.c`，通过 `libohgame_controller.z.so` 监听实体手柄连接/断开与按键/摇杆事件，并注册 SDL3 虚拟手柄，已在 `GEM-W00` 探针与主应用中完成实机按键与摇杆验证。
+- **离线 AArch64 重编译打包工具链（Round 22）**：新增 [`harmonyos/deps/build_gamelib_ohos.py`](deps/build_gamelib_ohos.py)，支持从用户自备的合法 MHGU v1.4.0 ExeFS（`main` + `sdk`）离线生成 C 代码并交叉编译链接为 `libmhgugame.so`（校验 `DT_NEEDED` 与 `mhgugame_tables` / `mhgugame_cpu_needs` 导出），同时扩展 [`harmonyos/app/verify_hap.py`](app/verify_hap.py) 对内置 `libmhgugame.so` 进行可选 ELF 校验。
+- **`VMA` OHOS `aligned_alloc` 兼容性修复（Round 24）**：修复 `runtime/nvn/vulkan/vma.cpp` 在 OpenHarmony libc 下的对齐内存分配问题（采用 `posix_memalign`），解决实机进入渲染管线阶段的内存分配异常。
+- **真机全流程实机首启里程碑（Rounds 23–24）**：在部署用户本地合法游戏数据后，`GEM-W00` 真机成功完成 **`5,582` 个着色器编译（`0` 失败）**、**`1,004` 条预置管线命中**、`48 kHz` OHAudio 音频播放、`3000×2000` Mailbox Swapchain 输出、简体中文 ImGui UI 交互，以及标题界面 → 贝鲁纳村 → 跳狗龙狩猎实机运行。
+
 ---
 
 ## 3. 构建与复现指南
@@ -93,6 +113,11 @@ python -I -B harmonyos/deps/check_runtime_link.py
 
 # 4. 编译主应用 HAP 骨架（需先准备 harmonyos/.cache/SDL 与上述静态库）
 pwsh -File harmonyos/app/build.ps1
+
+# 5. （可选）使用自备合法转储的 MHGU v1.4.0 ExeFS 离线构建 libmhgugame.so 并打包校验
+python -I -B harmonyos/deps/build_gamelib_ohos.py --exefs-dir "<MHGU_EXEFS_DIR>" --install-to-app
+pwsh -File harmonyos/app/build.ps1
+python -I -B harmonyos/app/verify_hap.py
 ```
 
 ### 3.3 真机签名与安装

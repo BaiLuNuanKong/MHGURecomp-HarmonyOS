@@ -22,9 +22,12 @@ set_target_properties(shaderc_combined PROPERTIES
     IMPORTED_LOCATION "${SHADERC_ROOT}/lib/libshaderc_combined.a"
     INTERFACE_INCLUDE_DIRECTORIES "${SHADERC_ROOT}/include")
 
-add_library(main SHARED probe.c addr_probe.c caps_probe.c shaderc_probe.c triangle.c)
+set(OHOS_GAMEPAD_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../runtime/platform/ohos_gamepad.c")
+add_library(main SHARED probe.c addr_probe.c caps_probe.c shaderc_probe.c triangle.c "${OHOS_GAMEPAD_SRC}")
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
+target_include_directories(main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../runtime/platform")
 target_compile_features(main PRIVATE c_std_11)
 target_compile_options(main PRIVATE -Wall -Wextra)
+set_source_files_properties("${OHOS_GAMEPAD_SRC}" PROPERTIES COMPILE_DEFINITIONS "OHOS_GAMEPAD_VERBOSE_LOG=1")
 target_link_options(main PRIVATE -static-libstdc++ -pthread -Wl,--no-undefined -Wl,--exclude-libs,ALL)
-target_link_libraries(main PRIVATE SDL3::SDL3 vulkan hilog_ndk.z shaderc_combined)
+target_link_libraries(main PRIVATE SDL3::SDL3 vulkan hilog_ndk.z ohgame_controller.z shaderc_combined)

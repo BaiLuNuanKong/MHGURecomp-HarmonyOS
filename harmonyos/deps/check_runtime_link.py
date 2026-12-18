@@ -165,6 +165,7 @@ def inspect_output_so(native, so_path):
     for lib_name, lib_path in [
         ("libSDL3.so", SDL3_SO),
         ("libhilog_ndk.z.so", sysroot_lib / "libhilog_ndk.z.so"),
+        ("libohgame_controller.z.so", sysroot_lib / "libohgame_controller.z.so"),
         ("libvulkan.so", sysroot_lib / "libvulkan.so"),
         ("libz.so", sysroot_lib / "libz.so"),
         ("libc.so", sysroot_lib / "libc.so"),
@@ -270,6 +271,7 @@ def main():
         *static_libs,
         SDL3_SO,
         "-lhilog_ndk.z",
+        "-lohgame_controller.z",
         "-lvulkan",
         "-lz",
         "-static-libstdc++",

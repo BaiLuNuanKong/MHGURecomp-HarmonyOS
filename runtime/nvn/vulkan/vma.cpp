@@ -4,6 +4,22 @@
 #if defined(VK_NO_PROTOTYPES)
 #include "vk_globals.h"   // (Android: the entry points are the chosen driver's)
 #endif
+#ifdef __OHOS__
+#include <stdint.h>
+#include <stdlib.h>
+static inline void *ohos_vma_aligned_alloc(size_t size, size_t alignment) {
+    if (alignment < sizeof(void *)) alignment = sizeof(void *);
+    if ((alignment & (alignment - 1)) != 0) {
+        size_t p = sizeof(void *);
+        while (p < alignment && p <= (SIZE_MAX >> 1)) p <<= 1;
+        alignment = p;
+    }
+    void *ptr = nullptr;
+    return posix_memalign(&ptr, alignment, size) == 0 ? ptr : nullptr;
+}
+#define VMA_SYSTEM_ALIGNED_MALLOC(size, alignment) ohos_vma_aligned_alloc((size), (alignment))
+#define VMA_SYSTEM_ALIGNED_FREE(ptr) free(ptr)
+#endif
 #define VMA_IMPLEMENTATION
 #define VMA_STATIC_VULKAN_FUNCTIONS 1
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 0
