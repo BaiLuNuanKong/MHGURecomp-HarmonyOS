@@ -1,4 +1,5 @@
 #include "caps_probe.h"
+#include "shaderc_probe.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -106,17 +107,17 @@ static void probe_vulkan_12(bool *inst_ok_out, bool *dev_ok_out, uint32_t *api_v
     for (uint32_t i = 0; i < npd; ++i) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pds[i], &p);
-        if (p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
-            phys = pds[i];
-            props = p;
-            break;
-        }
-    }
-    if (!phys) {
-        phys = pds[0];
-        vkGetPhysicalDeviceProperties(phys, &props);
+        if (p.apiVersion < VK_API_VERSION_1_2) continue;
+        phys = pds[i];
+        props = p;
+        if (p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) break;
     }
     SDL_free(pds);
+    if (!phys) {
+        ERROR("caps_probe no Vulkan 1.2 physical device");
+        vkDestroyInstance(inst, NULL);
+        return;
+    }
     *api_ver_out = props.apiVersion;
 
     VkPhysicalDeviceDriverProperties dp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -294,6 +295,7 @@ static void probe_vulkan_12(bool *inst_ok_out, bool *dev_ok_out, uint32_t *api_v
         INFO("caps_probe vkCreateDevice_v12 rc=%{public}d exts=%{public}u", (int)drc, n_dev_ext);
         if (drc == VK_SUCCESS && dev) {
             *dev_ok_out = true;
+            shaderc_probe_run(dev);
             vkDestroyDevice(dev, NULL);
         }
     }
@@ -388,6 +390,7 @@ void caps_probe_run(void)
     bool vk_inst_ok = false, vk_dev_ok = false;
     uint32_t vk_api = 0;
     probe_vulkan_12(&vk_inst_ok, &vk_dev_ok, &vk_api);
+    if (!vk_dev_ok) ERROR("shaderc_probe skipped: no Vulkan 1.2 device");
 
     bool pad_ok = false;
     int nj = 0, np = 0;

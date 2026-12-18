@@ -34,7 +34,9 @@ __pycache__/
 server/mhgurecomp-hubserver
 server/mhgurecomp-hubserver.exe
 
-# HarmonyOS probe build, signing, and local cache artifacts
+# HarmonyOS build, signing, and local cache artifacts
+/harmonyos/.cache/
+/harmonyos/build/
 /harmonyos/probe/.cache/
 /harmonyos/probe/.hvigor/
 /harmonyos/probe/.cxx/

@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 #include "addr_probe.h"
 #include "caps_probe.h"
+#include "triangle.h"
 
 #define INFO(...) OH_LOG_Print(LOG_APP, LOG_INFO, 0x0001, "VkProbe", __VA_ARGS__)
 #define ERROR(...) OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0001, "VkProbe", __VA_ARGS__)
@@ -96,6 +97,7 @@ static VkResult init_gpu(void)
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = pool, .commandBufferCount = 1, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY };
     CHECK(vkAllocateCommandBuffers(device, &ai, &cmd));
+    CHECK(triangle_init(device));
     return VK_SUCCESS;
 }
 
@@ -104,6 +106,7 @@ static void release_surface(void)
     if (device) {
         VkResult r = vkDeviceWaitIdle(device);
         if (r != VK_SUCCESS) ERROR("idle %{public}d", (int)r);
+        triangle_release(device);
         vkDestroySemaphore(device, acquired, NULL);
         acquired = VK_NULL_HANDLE;
         while (ready_count) vkDestroySemaphore(device, ready[--ready_count], NULL);
@@ -126,7 +129,7 @@ static VkResult rebuild(void)
     if (!surface) CHECK(make_surface());
     VkSurfaceCapabilitiesKHR caps;
     CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
-    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     VkExtent2D size = caps.currentExtent;
     if (size.width == UINT32_MAX) {
@@ -145,7 +148,7 @@ static VkResult rebuild(void)
     VkSwapchainCreateInfoKHR ci = { .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface = surface, .minImageCount = caps.minImageCount,
         .imageFormat = fmt.format, .imageColorSpace = fmt.colorSpace, .imageExtent = size,
-        .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
         .compositeAlpha = caps.supportedCompositeAlpha & (0u - caps.supportedCompositeAlpha),
         .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE };
@@ -154,6 +157,7 @@ static VkResult rebuild(void)
     images = SDL_calloc(count, sizeof(*images));
     if (!images) return VK_ERROR_OUT_OF_HOST_MEMORY;
     CHECK(vkGetSwapchainImagesKHR(device, chain, &count, images));
+    CHECK(triangle_build(device, fmt.format, size, count, images));
     VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
     CHECK(vkCreateSemaphore(device, &si, NULL, &acquired));
     // Reacquiring the image guarantees its previous present wait has finished.
@@ -163,6 +167,7 @@ static VkResult rebuild(void)
         CHECK(vkCreateSemaphore(device, &si, NULL, &ready[ready_count]));
     ++generation;
     INFO("swapchain created generation=%{public}u %{public}ux%{public}u", generation, size.width, size.height);
+    INFO("triangle pipeline generation=%{public}u size=%{public}ux%{public}u", generation, size.width, size.height);
     return VK_SUCCESS;
 }
 
@@ -177,24 +182,11 @@ static VkResult draw(bool orange, const char *phase)
     if (acquire != VK_SUBOPTIMAL_KHR && acquire != VK_SUCCESS) return acquire;
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     CHECK(vkBeginCommandBuffer(cmd, &bi));
-    VkImageMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = images[index], .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
-        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT };
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, NULL, 0, NULL, 1, &barrier);
     VkClearColorValue color = { .float32 = { orange ? 1.f : 0.f, orange ? 0.25f : 0.08f,
         orange ? 0.f : 1.f, 1.f } };
-    vkCmdClearColorImage(cmd, images[index], barrier.newLayout, &color, 1, &barrier.subresourceRange);
-    barrier.oldLayout = barrier.newLayout;
-    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = 0;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        0, 0, NULL, 0, NULL, 1, &barrier);
+    triangle_draw(cmd, index, color);
     CHECK(vkEndCommandBuffer(cmd));
-    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .waitSemaphoreCount = 1, .pWaitSemaphores = &acquired, .pWaitDstStageMask = &stage,
         .commandBufferCount = 1, .pCommandBuffers = &cmd,
@@ -204,7 +196,7 @@ static VkResult draw(bool orange, const char *phase)
         .waitSemaphoreCount = 1, .pWaitSemaphores = &ready[index],
         .swapchainCount = 1, .pSwapchains = &chain, .pImageIndices = &index };
     VkResult status = vkQueuePresentKHR(queue, &present);
-    INFO("vkQueuePresentKHR result=%{public}d phase=%{public}s generation=%{public}u color=%{public}s",
+    INFO("vkQueuePresentKHR result=%{public}d phase=%{public}s generation=%{public}u color=%{public}s vertices=3",
         (int)status, phase, generation, orange ? "orange" : "blue");
     // Only one frame in flight. This probe draws on events, never at refresh rate.
     CHECK(vkQueueWaitIdle(queue));
@@ -358,6 +350,7 @@ done:
     if (watching) SDL_RemoveEventWatch(watch_lifecycle, NULL);
     release_surface();
     if (device) {
+        triangle_shutdown(device);
         vkDestroyCommandPool(device, pool, NULL);
         vkDestroyDevice(device, NULL);
     }
